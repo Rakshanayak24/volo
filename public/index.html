@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#102a23"><meta name="description" content="The calm, dependable operations log for independent venues. Create checklists with your own Claude plan; keep the work live in SiteSure.">
+  <title>SiteSure — venue operations, in good order</title><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet"><link rel="stylesheet" href="/styles.css"><style>.check-toggle{width:100%;border:0;background:transparent;text-align:left;line-height:1.35;cursor:pointer;border-radius:3px}.check-toggle:hover{background:#f7faf7;color:#326c4f}.check-toggle:focus-visible,.button:focus-visible,.nav-item:focus-visible{outline:2px solid #70aa85;outline-offset:2px}</style>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="#home" aria-label="SiteSure home"><span class="brand-mark"><svg viewBox="0 0 32 32" fill="none"><path d="M7 17.5 13.1 23 25 9" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M16 2.8 27.2 7v8.2c0 7.4-4.7 12-11.2 14-6.5-2-11.2-6.6-11.2-14V7L16 2.8Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg></span><span>sitesure<span class="brand-period">.</span></span></a>
+      <div class="workspace-label">WORKSPACE</div><button class="site-switch" id="siteSwitch"><span class="site-avatar">J</span><span class="switch-text"><b id="siteNameSide">Juniper &amp; Grain</b><small id="siteLocationSide">Brooklyn · Site 01</small></span><span class="chevron">⌄</span></button>
+      <div class="nav-label">YOUR SPACE</div><nav class="nav" aria-label="Main navigation">
+        <button class="nav-item active" data-view="overview"><span class="nav-icon">⌂</span>Overview</button>
+        <button class="nav-item" data-view="checklists"><span class="nav-icon">☷</span>Checklists <span class="nav-count" id="checkCount">3</span></button>
+        <button class="nav-item" data-view="issues"><span class="nav-icon">⚑</span>Issues <span class="nav-count alert" id="issueCount">2</span></button>
+        <button class="nav-item" data-view="activity"><span class="nav-icon">◷</span>Activity</button>
+      </nav>
+      <div class="sidebar-bottom"><div class="mcp-card"><div class="mcp-eyebrow"><span class="connection-dot"></span> CLAUDE CONNECTED</div><p>Claude can prepare your checklists. Your team keeps the work on track here.</p><button class="text-link" id="mcpHelp">MCP connection guide <span>↗</span></button></div><div class="profile"><div class="profile-avatar">MC</div><div><b>Maya Chen</b><small>Site manager</small></div><button class="more" title="Profile menu">···</button></div></div>
+    </aside>
+    <main class="main">
+      <header class="topbar"><div class="crumb"><span>Juniper &amp; Grain</span><i>/</i><b id="crumbTitle">Overview</b></div><div class="top-actions"><span class="date-chip"><span>◷</span> <span id="todayLabel"></span></span><button class="avatar-small" aria-label="Your profile">MC</button></div></header>
+      <div id="page" class="page"></div>
+    </main>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="modal-backdrop" id="modal" aria-hidden="true"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle"><div class="modal-top"><div><div class="eyebrow" id="modalEyebrow">NEW CHECKLIST</div><h2 id="modalTitle">Make it easy to do right.</h2></div><button class="icon-button" id="closeModal" aria-label="Close">×</button></div><form id="checklistForm"><label>Checklist name<input id="formTitle" required maxlength="100" placeholder="e.g. Weekly espresso machine care"></label><div class="form-row"><label>Category<input id="formCategory" placeholder="Weekly inspection"></label><label>Frequency<input id="formFrequency" placeholder="Every Monday"></label></div><label>Owner / role<input id="formOwner" placeholder="Site manager"></label><label>Steps <span class="label-hint">One clear action per line</span><textarea id="formItems" rows="7" required placeholder="Check the group head gasket for wear&#10;Backflush with approved cleaner&#10;Log the water filter date"></textarea></label><div class="modal-footer"><span class="modal-note">Your edits save to this workspace.</span><button class="button primary" type="submit">Save checklist <span>→</span></button></div></form></div></div>
+  <div class="modal-backdrop" id="issueModal" aria-hidden="true"><div class="modal compact" role="dialog" aria-modal="true" aria-labelledby="issueModalTitle"><div class="modal-top"><div><div class="eyebrow">NEW ISSUE</div><h2 id="issueModalTitle">Log something to fix.</h2></div><button class="icon-button" id="closeIssueModal" aria-label="Close">×</button></div><form id="issueForm"><label>What needs attention?<input id="issueTitle" required maxlength="140" placeholder="e.g. Prep fridge is running warm"></label><label>Where?<input id="issueArea" required maxlength="80" placeholder="Kitchen · Prep fridge"></label><div class="form-row"><label>Priority<select id="issuePriority"><option value="medium">Medium</option><option value="high">High</option><option value="low">Low</option></select></label><label>Reported by<input id="issueReporter" value="Maya Chen"></label></div><label>Notes <span class="label-hint">Optional</span><textarea id="issueNote" rows="3" placeholder="What you saw, what you did, who is following up…"></textarea></label><div class="modal-footer"><span class="modal-note">Saved in the site issue log.</span><button class="button primary">Log issue <span>→</span></button></div></form></div></div>
+  <script src="/app.js" defer></script>
+</body></html>

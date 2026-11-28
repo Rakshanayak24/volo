@@ -1,0 +1,8 @@
+{
+  "name": "sitesure",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Inspection and maintenance records for independent venues, powered by your own Claude plan through MCP.",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=20" }
+}
