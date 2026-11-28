@@ -20,8 +20,8 @@ const seed = () => ({
   events:[{id:'ev-1',type:'issue',text:'Maya Chen logged a cooler temperature issue',time:new Date(Date.now()-86400000).toISOString()},{id:'ev-2',type:'check',text:'Opening · Front of house — 2 of 5 checks complete',time:now()}]
 });
 let db=seed();
-const REDIS_URL=process.env.UPSTASH_REDIS_REST_URL;
-const REDIS_TOKEN=process.env.UPSTASH_REDIS_REST_TOKEN;
+const REDIS_URL=process.env.UPSTASH_REDIS_REST_URL||process.env.KV_REST_API_URL;
+const REDIS_TOKEN=process.env.UPSTASH_REDIS_REST_TOKEN||process.env.KV_REST_API_TOKEN;
 const REMOTE_STORE=Boolean(REDIS_URL&&REDIS_TOKEN);
 if(Boolean(REDIS_URL)!==Boolean(REDIS_TOKEN))throw new Error('Set both UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN.');
 async function redisCommand(command){const response=await fetch(REDIS_URL,{method:'POST',headers:{authorization:`Bearer ${REDIS_TOKEN}`,'content-type':'application/json'},body:JSON.stringify(command)});if(!response.ok)throw new Error(`Redis request failed (${response.status})`);const result=await response.json();if(result.error)throw new Error(result.error);return result.result;}

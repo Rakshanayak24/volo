@@ -41,7 +41,7 @@ Before a real customer launch, add account authentication and site-level authori
 
 ## Deploy on Vercel (free demo setup)
 
-The root `server.ts` is Vercel's Node server entry point. For persistent data, connect an Upstash Redis database through the Vercel Marketplace; the app automatically uses `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` supplied by that integration. The demo stores its workspace as one Redis value and serializes requests with a Redis lock. Keep this single-site demo at low traffic; use a relational database and real tenant authorization for a customer launch.
+The root `server.ts` is Vercel's Node server entry point. For persistent data, connect an Upstash Redis database through the Vercel Marketplace; the app accepts `UPSTASH_REDIS_REST_URL`/`UPSTASH_REDIS_REST_TOKEN` or the integration's `KV_REST_API_URL`/`KV_REST_API_TOKEN` pair. The demo stores its workspace as one Redis value and serializes requests with a Redis lock. Keep this single-site demo at low traffic; use a relational database and real tenant authorization for a customer launch.
 
 1. In Vercel, choose **Add New → Project**, connect GitHub, and import `Rakshanayak24/volo` from the `main` branch. Keep the project root at `/` and use the detected Node.js server entry point.
 2. In Vercel Marketplace, add **Upstash for Redis** to this project and create a Redis database on its free plan. The integration supplies the two environment variables named above. If Vercel starts the first deployment before Redis is connected, its server startup can fail; that is expected until the integration is attached.
