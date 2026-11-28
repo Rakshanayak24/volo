@@ -39,6 +39,17 @@ The endpoint supports the current MCP Streamable HTTP revision (`2026-07-28`) an
 
 Before a real customer launch, add account authentication and site-level authorization, isolate each tenant's data, protect the MCP endpoint with OAuth, move records to a transactional database with backups, and add access/audit controls. The open demo is intentionally a single shared venue, not a secure multi-tenant product.
 
+## Deploy on Vercel (free demo setup)
+
+The root `server.ts` is Vercel's Node server entry point. For persistent data, connect an Upstash Redis database through the Vercel Marketplace; the app automatically uses `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` supplied by that integration. The demo stores its workspace as one Redis value and serializes requests with a Redis lock. Keep this single-site demo at low traffic; use a relational database and real tenant authorization for a customer launch.
+
+1. In Vercel, choose **Add New → Project**, connect GitHub, and import `Rakshanayak24/volo` from the `main` branch. Keep the project root at `/` and use the detected Node.js server entry point.
+2. In Vercel Marketplace, add **Upstash for Redis** to this project and create a Redis database on its free plan. The integration supplies the two environment variables named above. If Vercel starts the first deployment before Redis is connected, its server startup can fail; that is expected until the integration is attached.
+3. Redeploy so the server starts with the Redis credentials. Open your `vercel.app` URL and `/health` to confirm it is online.
+4. In Claude, add `https://YOUR-VERCEL-DOMAIN/mcp` as a custom connector, then test by creating a checklist. Open the app to confirm it persisted.
+
+Vercel Functions have a read-only deployment filesystem (with temporary `/tmp` storage), so the app requires Redis on Vercel instead of its local `data.json` store. Upstash documents a free tier with usage limits; check current limits in your account before using it.
+
 ## Product thesis
 
 Independent café and hospitality operators juggle repeatable opening, closing, and safety tasks across shifts, plus a fragile trail of fixes and follow-ups. General chat can draft a good checklist, but it cannot run a live operational log that each shift can use and update. SiteSure makes the draft durable, editable, and useful after the chat ends.

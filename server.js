@@ -19,11 +19,16 @@ const seed = () => ({
   issues:[{id:'is-1',title:'Walk-in cooler reading at 5.8°C',area:'Kitchen · Walk-in',priority:'high',status:'open',reportedBy:'Maya Chen',reportedAt:new Date(Date.now()-86400000).toISOString(),note:'Above our 1–4°C operating range at opening. Moved dairy to the prep fridge and requested service.',checklistId:'cl-close'},{id:'is-2',title:'Loose handle on rear exit',area:'Back door',priority:'medium',status:'in_progress',reportedBy:'Jordan Lee',reportedAt:new Date(Date.now()-172800000).toISOString(),note:'Facilities vendor notified; follow up before Friday.',checklistId:null}],
   events:[{id:'ev-1',type:'issue',text:'Maya Chen logged a cooler temperature issue',time:new Date(Date.now()-86400000).toISOString()},{id:'ev-2',type:'check',text:'Opening · Front of house — 2 of 5 checks complete',time:now()}]
 });
-let db;
-try { db = fs.existsSync(DATA_FILE) ? JSON.parse(fs.readFileSync(DATA_FILE,'utf8')) : seed(); }
-catch (e) { console.error('Could not load data store:', e.message); db = seed(); }
-function save(){ const dir=path.dirname(DATA_FILE); fs.mkdirSync(dir,{recursive:true}); const tmp=DATA_FILE+'.tmp'; fs.writeFileSync(tmp,JSON.stringify(db,null,2)); fs.renameSync(tmp,DATA_FILE); }
-if (!fs.existsSync(DATA_FILE)) save();
+let db=seed();
+const REDIS_URL=process.env.UPSTASH_REDIS_REST_URL;
+const REDIS_TOKEN=process.env.UPSTASH_REDIS_REST_TOKEN;
+const REMOTE_STORE=Boolean(REDIS_URL&&REDIS_TOKEN);
+if(Boolean(REDIS_URL)!==Boolean(REDIS_TOKEN))throw new Error('Set both UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN.');
+async function redisCommand(command){const response=await fetch(REDIS_URL,{method:'POST',headers:{authorization:`Bearer ${REDIS_TOKEN}`,'content-type':'application/json'},body:JSON.stringify(command)});if(!response.ok)throw new Error(`Redis request failed (${response.status})`);const result=await response.json();if(result.error)throw new Error(result.error);return result.result;}
+async function save(){if(REMOTE_STORE){await redisCommand(['SET','sitesure:state',JSON.stringify(db)]);return;}const dir=path.dirname(DATA_FILE);fs.mkdirSync(dir,{recursive:true});const tmp=DATA_FILE+'.tmp';fs.writeFileSync(tmp,JSON.stringify(db,null,2));fs.renameSync(tmp,DATA_FILE);}
+async function initializeStore(){if(REMOTE_STORE){const value=await redisCommand(['GET','sitesure:state']);if(value){db=JSON.parse(value);return;}await save();return;}if(process.env.VERCEL)throw new Error('Connect Upstash Redis to Vercel and redeploy; this app needs durable storage.');try{db=fs.existsSync(DATA_FILE)?JSON.parse(fs.readFileSync(DATA_FILE,'utf8')):seed();}catch(e){console.error('Could not load data store:',e.message);db=seed();}if(!fs.existsSync(DATA_FILE))await save();}
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function lockStore(){if(!REMOTE_STORE)return async()=>{};const token=uid();for(let attempt=0;attempt<80;attempt++){const acquired=await redisCommand(['SET','sitesure:lock',token,'NX','PX',30000]);if(acquired==='OK'){let released=false;return async()=>{if(released)return;released=true;await redisCommand(['EVAL',"if redis.call('get',KEYS[1]) == ARGV[1] then return redis.call('del',KEYS[1]) else return 0 end",1,'sitesure:lock',token]);};}await sleep(100);}throw new Error('Site is busy. Please retry in a moment.');}
 const event=(type,text)=>{db.events.unshift({id:uid(),type,text,time:now()});db.events=db.events.slice(0,30);};
 const safeText=(v,max=180)=>typeof v==='string'?v.trim().slice(0,max):'';
 function json(res,status,data){res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store','access-control-allow-origin':'*'});res.end(JSON.stringify(data));}
@@ -36,27 +41,27 @@ const tools=[
  {name:'start_checklist',description:'Open a new dated checklist run for staff to complete in SiteSure.',inputSchema:{type:'object',properties:{checklist_id:{type:'string'},owner:{type:'string'}},required:['checklist_id'],additionalProperties:false}},
  {name:'log_issue',description:'Record a maintenance or safety issue for the venue team to track and resolve.',inputSchema:{type:'object',properties:{title:{type:'string'},area:{type:'string'},priority:{type:'string',enum:['low','medium','high']},note:{type:'string'},reported_by:{type:'string'}},required:['title','area','priority'],additionalProperties:false}}
 ];
-function callTool(name,a){
+async function callTool(name,a){
  if(name==='list_checklists')return toolResult({site:db.site,checklists:db.checklists.map(c=>({...c,items:c.items.map(i=>({...i}))})),activeRuns:db.runs});
  if(name==='create_checklist'){
   const title=safeText(a.title,100), items=Array.isArray(a.items)?a.items.map(x=>safeText(x,220)).filter(Boolean).slice(0,30):[];
   if(!title||!items.length)throw Error('Provide a title and at least one checklist item.');
   const c={id:uid(),title,category:safeText(a.category,60)||'Operations',frequency:safeText(a.frequency,60)||'As needed',owner:safeText(a.owner,80)||'Site team',createdAt:now(),items:items.map(text=>({id:uid(),text,done:false}))};
-  db.checklists.unshift(c);event('check',`Claude added “${c.title}” to your checklists`);save();return toolResult(c);
+  db.checklists.unshift(c);event('check',`Claude added “${c.title}” to your checklists`);await save();return toolResult(c);
  }
  if(name==='update_checklist'){
   const c=db.checklists.find(x=>x.id===a.checklist_id);if(!c)throw Error('Checklist not found. Call list_checklists to see current IDs.');
   for(const k of ['title','category','frequency','owner'])if(a[k]!==undefined)c[k]=safeText(a[k],k==='title'?100:80);
   if(a.items!==undefined){if(!Array.isArray(a.items)||!a.items.length)throw Error('A checklist needs at least one item.');c.items=a.items.map(x=>({id:uid(),text:safeText(x,220),done:false})).filter(x=>x.text);}
-  event('check',`Checklist “${c.title}” was updated`);save();return toolResult(c);
+  event('check',`Checklist “${c.title}” was updated`);await save();return toolResult(c);
  }
  if(name==='start_checklist'){
   const c=db.checklists.find(x=>x.id===a.checklist_id);if(!c)throw Error('Checklist not found. Call list_checklists to see current IDs.');
-  const run={id:uid(),checklistId:c.id,checklistTitle:c.title,date:new Date().toISOString().slice(0,10),completed:0,total:c.items.length,status:'in_progress',owner:safeText(a.owner,80)||c.owner,updatedAt:now()};db.runs.unshift(run);event('check',`${run.owner} started “${c.title}”`);save();return toolResult(run);
+  const run={id:uid(),checklistId:c.id,checklistTitle:c.title,date:new Date().toISOString().slice(0,10),completed:0,total:c.items.length,status:'in_progress',owner:safeText(a.owner,80)||c.owner,updatedAt:now()};db.runs.unshift(run);event('check',`${run.owner} started “${c.title}”`);await save();return toolResult(run);
  }
  if(name==='log_issue'){
   const title=safeText(a.title,140),area=safeText(a.area,80);if(!title||!area)throw Error('Provide a title and area.');
-  const issue={id:uid(),title,area,priority:a.priority,note:safeText(a.note,1000),reportedBy:safeText(a.reported_by,80)||'Site team',reportedAt:now(),status:'open',checklistId:null};db.issues.unshift(issue);event('issue',`${issue.reportedBy} logged “${title}”`);save();return toolResult(issue);
+  const issue={id:uid(),title,area,priority:a.priority,note:safeText(a.note,1000),reportedBy:safeText(a.reported_by,80)||'Site team',reportedAt:now(),status:'open',checklistId:null};db.issues.unshift(issue);event('issue',`${issue.reportedBy} logged “${title}”`);await save();return toolResult(issue);
  }
  throw Error(`Unknown tool: ${name}`);
 }
@@ -68,7 +73,7 @@ async function mcp(req,res){
   else if(method==='notifications/initialized'||method==='notifications/cancelled'){res.writeHead(202);return res.end();}
   else if(method==='ping')result={};
   else if(method==='tools/list')result={tools,ttlMs:300000,cacheScope:'global'};
-  else if(method==='tools/call'){try{result=callTool(params.name,params.arguments||{})}catch(e){result={content:[{type:'text',text:e.message}],isError:true};}}
+  else if(method==='tools/call'){try{result=await callTool(params.name,params.arguments||{})}catch(e){result={content:[{type:'text',text:e.message}],isError:true};}}
   else return json(res,200,{jsonrpc:'2.0',id,error:{code:-32601,message:`Method not found: ${method}`}});
   if(id===undefined){res.writeHead(202);return res.end();}
   return json(res,200,{jsonrpc:'2.0',id,result});
@@ -78,6 +83,7 @@ const server=http.createServer(async(req,res)=>{
  const url=new URL(req.url,'http://localhost');
  if(req.method==='OPTIONS'){res.writeHead(204,{'access-control-allow-origin':'*','access-control-allow-methods':'GET,POST,PUT,DELETE,OPTIONS','access-control-allow-headers':'content-type,mcp-session-id,authorization,mcp-protocol-version,mcp-method,mcp-name'});return res.end();}
  if(url.pathname==='/health')return json(res,200,{ok:true,service:'sitesure',time:now()});
+ if((url.pathname==='/mcp'&&req.method==='POST')||url.pathname.startsWith('/api/')){let release;try{release=await lockStore();if(REMOTE_STORE){const value=await redisCommand(['GET','sitesure:state']);if(value)db=JSON.parse(value);}let released=false;const unlock=async()=>{if(released)return;released=true;try{await release();}catch(e){console.error('Could not release data lock:',e.message);}};res.once('finish',unlock);res.once('close',unlock);}catch(e){if(release)await release();return json(res,503,{error:e.message});}}
  if(url.pathname==='/mcp'&&req.method!=='POST'){res.writeHead(405,{'allow':'POST, OPTIONS'});return res.end();}
  if(url.pathname==='/mcp'&&req.method==='POST'){
   const modern=req.headers['mcp-protocol-version']==='2026-07-28';
@@ -88,22 +94,22 @@ const server=http.createServer(async(req,res)=>{
  }
  if(url.pathname==='/api/state'&&req.method==='GET')return json(res,200,db);
  if(url.pathname==='/api/site'&&req.method==='PUT'){
-  try{const a=await body(req);db.site.name=safeText(a.name,80)||db.site.name;db.site.location=safeText(a.location,100)||db.site.location;save();return json(res,200,db.site)}catch(e){return json(res,400,{error:e.message})}
+  try{const a=await body(req);db.site.name=safeText(a.name,80)||db.site.name;db.site.location=safeText(a.location,100)||db.site.location;await save();return json(res,200,db.site)}catch(e){return json(res,400,{error:e.message})}
  }
  if(url.pathname.startsWith('/api/')){
   try{
    const a=await body(req);let m=url.pathname.match(/^\/api\/checklists\/([^/]+)\/items\/([^/]+)$/);
-   if(req.method==='POST'&&url.pathname==='/api/checklists'){const title=safeText(a.title,100),items=Array.isArray(a.items)?a.items.map(x=>safeText(x,220)).filter(Boolean).slice(0,30):[];if(!title||!items.length)return json(res,400,{error:'Add a title and at least one step.'});const c={id:uid(),title,category:safeText(a.category,60)||'Operations',frequency:safeText(a.frequency,60)||'As needed',owner:safeText(a.owner,80)||'Site team',createdAt:now(),items:items.map(text=>({id:uid(),text,done:false}))};db.checklists.unshift(c);event('check',`“${c.title}” was added to checklists`);save();return json(res,201,c)}
-   m=url.pathname.match(/^\/api\/checklists\/([^/]+)$/);if(req.method==='PATCH'&&m){const c=db.checklists.find(x=>x.id===m[1]);if(!c)return json(res,404,{error:'Checklist not found'});for(const k of ['title','category','frequency','owner'])if(a[k]!==undefined)c[k]=safeText(a[k],k==='title'?100:80);if(a.items!==undefined){if(!Array.isArray(a.items)||!a.items.length)return json(res,400,{error:'A checklist needs at least one step.'});c.items=a.items.map(text=>({id:uid(),text:safeText(text,220),done:false})).filter(x=>x.text)}event('check',`“${c.title}” was updated`);save();return json(res,200,c)}
-   if(req.method==='POST'&&url.pathname==='/api/runs'){const c=db.checklists.find(x=>x.id===a.checklistId);if(!c)return json(res,404,{error:'Checklist not found'});const run={id:uid(),checklistId:c.id,checklistTitle:c.title,date:new Date().toISOString().slice(0,10),completed:0,total:c.items.length,status:'in_progress',owner:safeText(a.owner,80)||c.owner,updatedAt:now()};c.items.forEach(i=>i.done=false);db.runs.unshift(run);event('check',`${run.owner} started “${c.title}”`);save();return json(res,201,run)}
-   if(req.method==='PATCH'&&m){const c=db.checklists.find(x=>x.id===m[1]),i=c?.items.find(x=>x.id===m[2]);if(!i)return json(res,404,{error:'Checklist item not found'});i.done=Boolean(a.done);const run=[...db.runs].reverse().find(x=>x.checklistId===c.id&&x.status==='in_progress');if(run){run.completed=c.items.filter(x=>x.done).length;run.total=c.items.length;run.updatedAt=now();if(run.completed===run.total){run.status='complete';event('check',`“${c.title}” was completed by ${run.owner}`)}}else{const completed=c.items.filter(x=>x.done).length;let newRun={id:uid(),checklistId:c.id,checklistTitle:c.title,date:new Date().toISOString().slice(0,10),completed,total:c.items.length,status:completed===c.items.length?'complete':'in_progress',owner:c.owner,updatedAt:now()};db.runs.unshift(newRun)}save();return json(res,200,{item:i,checklist:c});}
-   m=url.pathname.match(/^\/api\/issues\/([^/]+)$/);if(req.method==='PATCH'&&m){const issue=db.issues.find(x=>x.id===m[1]);if(!issue)return json(res,404,{error:'Issue not found'});if(['open','in_progress','resolved'].includes(a.status))issue.status=a.status;if(a.note!==undefined)issue.note=safeText(a.note,1000);event('issue',`Issue “${issue.title}” marked ${issue.status.replace('_',' ')}`);save();return json(res,200,issue)}
-   if(req.method==='POST'&&url.pathname==='/api/issues'){const title=safeText(a.title,140),area=safeText(a.area,80);if(!title||!area)return json(res,400,{error:'Add an issue and area.'});const issue={id:uid(),title,area,priority:['low','medium','high'].includes(a.priority)?a.priority:'medium',status:'open',reportedBy:safeText(a.reportedBy,80)||'Site team',reportedAt:now(),note:safeText(a.note,1000),checklistId:null};db.issues.unshift(issue);event('issue',`${issue.reportedBy} logged “${title}”`);save();return json(res,201,issue)}
-   if(req.method==='DELETE'&&url.pathname.startsWith('/api/runs/')){const id=url.pathname.split('/').pop();db.runs=db.runs.filter(r=>r.id!==id);save();return json(res,200,{ok:true})}
+   if(req.method==='POST'&&url.pathname==='/api/checklists'){const title=safeText(a.title,100),items=Array.isArray(a.items)?a.items.map(x=>safeText(x,220)).filter(Boolean).slice(0,30):[];if(!title||!items.length)return json(res,400,{error:'Add a title and at least one step.'});const c={id:uid(),title,category:safeText(a.category,60)||'Operations',frequency:safeText(a.frequency,60)||'As needed',owner:safeText(a.owner,80)||'Site team',createdAt:now(),items:items.map(text=>({id:uid(),text,done:false}))};db.checklists.unshift(c);event('check',`“${c.title}” was added to checklists`);await save();return json(res,201,c)}
+   m=url.pathname.match(/^\/api\/checklists\/([^/]+)$/);if(req.method==='PATCH'&&m){const c=db.checklists.find(x=>x.id===m[1]);if(!c)return json(res,404,{error:'Checklist not found'});for(const k of ['title','category','frequency','owner'])if(a[k]!==undefined)c[k]=safeText(a[k],k==='title'?100:80);if(a.items!==undefined){if(!Array.isArray(a.items)||!a.items.length)return json(res,400,{error:'A checklist needs at least one step.'});c.items=a.items.map(text=>({id:uid(),text:safeText(text,220),done:false})).filter(x=>x.text)}event('check',`“${c.title}” was updated`);await save();return json(res,200,c)}
+   if(req.method==='POST'&&url.pathname==='/api/runs'){const c=db.checklists.find(x=>x.id===a.checklistId);if(!c)return json(res,404,{error:'Checklist not found'});const run={id:uid(),checklistId:c.id,checklistTitle:c.title,date:new Date().toISOString().slice(0,10),completed:0,total:c.items.length,status:'in_progress',owner:safeText(a.owner,80)||c.owner,updatedAt:now()};c.items.forEach(i=>i.done=false);db.runs.unshift(run);event('check',`${run.owner} started “${c.title}”`);await save();return json(res,201,run)}
+   if(req.method==='PATCH'&&m){const c=db.checklists.find(x=>x.id===m[1]),i=c?.items.find(x=>x.id===m[2]);if(!i)return json(res,404,{error:'Checklist item not found'});i.done=Boolean(a.done);const run=[...db.runs].reverse().find(x=>x.checklistId===c.id&&x.status==='in_progress');if(run){run.completed=c.items.filter(x=>x.done).length;run.total=c.items.length;run.updatedAt=now();if(run.completed===run.total){run.status='complete';event('check',`“${c.title}” was completed by ${run.owner}`)}}else{const completed=c.items.filter(x=>x.done).length;let newRun={id:uid(),checklistId:c.id,checklistTitle:c.title,date:new Date().toISOString().slice(0,10),completed,total:c.items.length,status:completed===c.items.length?'complete':'in_progress',owner:c.owner,updatedAt:now()};db.runs.unshift(newRun)}await save();return json(res,200,{item:i,checklist:c});}
+   m=url.pathname.match(/^\/api\/issues\/([^/]+)$/);if(req.method==='PATCH'&&m){const issue=db.issues.find(x=>x.id===m[1]);if(!issue)return json(res,404,{error:'Issue not found'});if(['open','in_progress','resolved'].includes(a.status))issue.status=a.status;if(a.note!==undefined)issue.note=safeText(a.note,1000);event('issue',`Issue “${issue.title}” marked ${issue.status.replace('_',' ')}`);await save();return json(res,200,issue)}
+   if(req.method==='POST'&&url.pathname==='/api/issues'){const title=safeText(a.title,140),area=safeText(a.area,80);if(!title||!area)return json(res,400,{error:'Add an issue and area.'});const issue={id:uid(),title,area,priority:['low','medium','high'].includes(a.priority)?a.priority:'medium',status:'open',reportedBy:safeText(a.reportedBy,80)||'Site team',reportedAt:now(),note:safeText(a.note,1000),checklistId:null};db.issues.unshift(issue);event('issue',`${issue.reportedBy} logged “${title}”`);await save();return json(res,201,issue)}
+   if(req.method==='DELETE'&&url.pathname.startsWith('/api/runs/')){const id=url.pathname.split('/').pop();db.runs=db.runs.filter(r=>r.id!==id);await save();return json(res,200,{ok:true})}
    return json(res,404,{error:'Not found'});
   }catch(e){return json(res,400,{error:e.message})}
  }
  let file=path.join(__dirname,'public',url.pathname==='/'?'index.html':decodeURIComponent(url.pathname).replace(/^\/+/,''));if(!file.startsWith(path.join(__dirname,'public')))return json(res,403,{error:'Forbidden'});
  fs.readFile(file,(err,data)=>{if(err)return json(res,404,{error:'Not found'});res.writeHead(200,{'content-type':MIME[path.extname(file)]||'application/octet-stream','cache-control':path.extname(file)==='.html'?'no-cache':'public, max-age=3600'});res.end(data)});
 });
-server.listen(PORT,'0.0.0.0',()=>console.log(`SiteSure listening on http://localhost:${PORT}`));
+initializeStore().then(()=>server.listen(PORT,'0.0.0.0',()=>console.log(`SiteSure listening on http://localhost:${PORT}`))).catch(error=>{console.error('SiteSure could not initialize storage:',error.message);process.exitCode=1;});
